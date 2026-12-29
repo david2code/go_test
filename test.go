@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"math"
 	"net"
@@ -13,6 +14,11 @@ import (
 	"time"
 
 	"github.com/hashicorp/yamux"
+	"golang.org/x/tour/pic"
+	"golang.org/x/tour/wc"
+	"golang.org/x/tour/reader"
+	"golang.org/x/tour/tree"
+
 )
 
 var c, python, java bool
@@ -537,7 +543,7 @@ func (p Person) String() string {
 type IPAddr [4]byte
 
 func (ip IPAddr) String() string {
-	return fmt.Sprintf("%v:%v:%v:%v", ip[0], ip[1], ip[2], ip[3])
+	return fmt.Sprintf("%v.%v.%v.%v", ip[0], ip[1], ip[2], ip[3])
 }
 
 func test_stringer() {
@@ -610,15 +616,14 @@ func test_reader() {
 type MyReader struct{}
 
 func (e *MyReader) Read(a []byte) (int, error) {
-	var size = cap(a)
-	for i := 0; i < size; i++ {
-		a[i] = 'A'
+	// fmt.Println("len: ", len(a))
+	for i := range a {
+        a[i] = 'A'
 	}
-	//fmt.Println(size)
-
-	return size, nil
+	return len(a), nil
 }
 func test_reader_exercise() {
+	reader.Validate(&MyReader{}) ; return
 	var r MyReader
 	b := make([]byte, 8)
 	for {
@@ -647,7 +652,12 @@ func rot13(b byte) byte {
 func (rr *rot13Reader) Read(b []byte) (int, error) {
 	n, e := rr.r.Read(b)
 	for i := 0; i < n; i++ {
-		b[i] = rot13(b[i])
+		// b[i] = rot13(b[i])
+		if b[i] >= 'a' && b[i] <= 'z' {
+			b[i] = 'a' + (b[i] - 'a' + 13) % 26
+		} else if b[i] >= 'A' && b[i] <= 'Z' {
+			b[i] = 'A' + (b[i] - 'A' + 13) % 26
+		}
 	}
 	return n, e
 }
@@ -667,13 +677,112 @@ func test_image() {
 
 type Image struct{}
 
-func (e *Image) Bounds() image.Rectangle {
-	return image.Rect(100, 0, 0, 0)
+func (e Image) Bounds() image.Rectangle {
+	return image.Rect(0, 0, 256, 256)
 }
+
+func (e Image) At(x, y int) color.Color {
+	v := uint8(x ^ y)
+	return color.RGBA{v, v, 255, 255}
+}
+func (e Image) ColorModel() color.Model {
+	return color.RGBAModel
+}
+
 func test_exercise_images() {
 	m := Image{}
-	fmt.Println(m.Bounds())
-	//pic.ShowImage(m)
+	// fmt.Println(m.Bounds())
+	pic.ShowImage(m)
+}
+
+
+func index[T comparable](s []T, x T) int {
+	for i, v := range s {
+		if v == x {
+			return i
+		}
+	}
+	return -1
+}
+
+type Node[T any] struct {
+	next *Node[T]
+	val T
+}
+
+type List[T any] struct {
+	head *Node[T]
+	len int
+}
+
+func (l *List[T]) Push(v T) {
+	node := &Node[T]{val: v}
+	if l.head == nil {
+		l.head = node
+		l.len = 1
+	} else {
+		tail := l.head
+		for ; tail.next != nil; tail = tail.next {
+		}
+		tail.next = node
+		l.len++
+	}
+}
+func (l *List[T]) Len() int {
+	return l.len
+}
+
+func (l *List[T]) Pop() (T, bool) {
+	var zero T
+	if l.head == nil {
+		return zero, false
+	}
+
+	if l.head.next == nil {
+		v := l.head.val
+		l.head = nil
+		l.len--
+		return v, true
+	}
+
+	prev := l.head
+	for prev.next.next != nil {
+		prev = prev.next
+	}
+	v := prev.next.val
+	prev.next = nil
+	l.len--
+	return v, true
+}
+
+func (l *List[T]) Values() []T {
+	vals := make([]T, 0, l.len)
+	for p := l.head; p != nil; p = p.next {
+		vals = append(vals, p.val)
+		// fmt.Println(p.val)
+	}
+	return vals
+}
+
+func test_generics() {
+	si := []int{10, 20, 30, 40}
+	fmt.Println(index(si, 30))
+
+	ss := []string{"abc", "zhong", "gao", "xia"}
+	fmt.Println(index(ss, "gao"))
+
+	l := List[int]{}
+	l.Push(1)
+	l.Push(2)
+	l.Push(23)
+	fmt.Println(l.Len())
+	fmt.Println(l.Values())
+	v, err := l.Pop()
+	if err == true {
+		fmt.Println("pop success: ", v)
+	}
+	fmt.Println(l.Len())
+	fmt.Println(l.Values())
 }
 
 func say(s string) {
@@ -773,6 +882,60 @@ func test_default_selection() {
 	}
 }
 
+// https://tour.go-zh.org/concurrency/8
+// Walk 遍历树 t，并树中所有的值发送到信道 ch。
+func walk(t *tree.Tree, ch chan int) {
+	if t != nil {
+		// fmt.Println(t.Value)
+		walk(t.Left, ch)
+		ch <- t.Value
+		walk(t.Right, ch)
+	}
+}
+func Walk(t *tree.Tree, ch chan int) {
+	walk(t, ch)
+	close(ch)
+}
+
+// Same 判断 t1 和 t2 是否包含相同的值。
+func Same(t1, t2 *tree.Tree) bool {
+	ch1 := make(chan int)
+	ch2 := make(chan int)
+	go Walk(t1, ch1)
+	// for v1 := range ch1 {
+	// 	fmt.Println(v1)
+	// }
+	go Walk(t2, ch2)
+	// for v2 := range ch2 {
+	// 	fmt.Println(v2)
+	// }
+	// return true
+	for {
+		v1, ok1 := <-ch1
+		v2, ok2 := <-ch2
+		if ok1 != ok2 {
+			return false
+		}
+		if !ok1 {
+			return true
+		}
+		if v1 != v2 {
+			return false
+		}
+	}
+}
+
+func test_equivalent_binay_trees() {
+	t1 := tree.New(20)
+	fmt.Println(t1)
+	t2 := tree.New(20)
+	fmt.Println(t2)
+
+	fmt.Println(Same(t1, t2))
+}
+
+
+
 type SafeCounter struct {
 	v   map[string]int
 	mux sync.Mutex
@@ -854,24 +1017,75 @@ func test_yamux() {
 
 	time.Sleep(time.Minute)
 }
+
+// https://tour.go-zh.org/moretypes/18
+func Pic(dx, dy int) [][]uint8 {
+  pic := [][]uint8{}
+  for i := 0; i < dx; i++ {
+    row := []uint8{}
+    for j := 0; j < dy; j++ {
+      row = append(row, uint8(dx & dy))
+    }
+    pic = append(pic, row)
+  }
+  // fmt.Println(pic)
+  fmt.Println(dx, dy)
+  fmt.Println(len(pic))
+  fmt.Println(len(pic[0]))
+  return pic
+}
+
+
+// https://tour.go-zh.org/moretypes/23
+func WordCount(s string) map[string]int {
+	m := make(map[string]int)
+	for i, v := range strings.Fields(s) {
+		fmt.Println(i, v)
+		m[v]++
+	}
+	return m
+}
+
+// https://tour.go-zh.org/moretypes/26
+// fibonacci 是返回一个「返回一个 int 的函数」的函数
+func fibonacci3() func(int) int {
+	x, y := 0, 1
+	return func(int) int {
+		x, y = y, x+y
+		return x
+	}
+}
+
+func closure_test() {
+	f := fibonacci3()
+	for i := 0; i < 10; i++ {
+		fmt.Println(f(i))
+	}
+}
+
+
 func main() {
-	test_yamux()
-	return
+	test_yamux(); return
+	test_equivalent_binay_trees(); return
+	test_default_selection(); return
+	test_select(); return
+	test_channels(); return
+	test_goroutines(); return
+	test_generics(); return
+	test_exercise_images(); return
+	test_image(); return
+	test_exercise_rot_reader(); return
+	test_reader_exercise(); return
+	closure_test(); return
+	wc.Test(WordCount); return
+  pic.Show(Pic); return
+
 
 	fmt.Println("hello %v", 123)
 	test_mutex_counter()
 
-	test_default_selection()
-	test_select()
-	return
 	test_range_and_close()
 	test_buffered_channels()
-	test_channels()
-	test_goroutines()
-	test_exercise_images()
-	test_image()
-	test_exercise_rot_reader()
-	//test_reader_exercise()
 	return
 	test_reader()
 	test_exercise_errors()
